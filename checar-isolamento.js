@@ -39,7 +39,7 @@ function varrer(dir, regras, ehSite) {
       if (ehSite && nome === 'trabalho-encaixe.js') linha = linha.replace(/\bself\.postMessage\(/g, 'RESPOSTA_DO_TRABALHADOR(');
       // servidor.js é o único arquivo do site que fala com um servidor, e só com as rotas da própria Fila DTF
       if (ehSite && nome === 'servidor.js') {
-        linha = linha.replace(/'\/api\/(admin|pedido|pedidos)'/g, "'ROTA_DA_FILA'").replace(/\bfetch\s*\(ROTAS\[/g, 'CHAMADA_DA_FILA(').replace(/new XMLHttpRequest\(\)/g, 'ENVIO_DA_FILA()');
+        linha = linha.replace(/'\/api\/(admin|pedido|pedidos|pedido\/inicio|pedido\/estado)'/g, "'ROTA_DA_FILA'").replace(/\bfetch\s*\(ROTAS\[/g, 'CHAMADA_DA_FILA(').replace(/new XMLHttpRequest\(\)/g, 'ENVIO_DA_FILA()');
         if (/XMLHttpRequest/.test(original) && /^\s*\/\//.test(original)) linha = linha.replace(/XMLHttpRequest/g, 'XHR');
       }
       // _drive.js é o único arquivo do servidor que chama fora, e só a API do Google Drive
@@ -52,7 +52,11 @@ function varrer(dir, regras, ehSite) {
       if (!ehSite && nome !== '_drive.js' && /https?:\/\//.test(linha)) { problemas++; console.log(`ENDEREÇO EXTERNO em ${onde}`); }
       for (const re of regras) if (re.test(linha)) { problemas++; console.log(`PROIBIDO ${re} em ${onde}`); }
       if (ehSite) for (const url of linha.match(/https?:\/\/[^\s"'`)<>]+/gi) || []) {
-        if (!PERMITIDOS.some((p) => url.startsWith(p))) { problemas++; console.log(`ENDEREÇO EXTERNO ${url} em ${onde}`); }
+        // envio do PNG em partes: só o servidor.js fala com a sessão de envio do Google Drive (e, no teste
+        // local, com o Google falso em 127.0.0.1); a regra connect-src da página permite o mesmo endereço
+        const doEnvio = (nome === 'servidor.js' || nome === 'index.html') &&
+          (url.startsWith('https://www.googleapis.com/upload/drive/') || url.startsWith('http://127.0.0.1:8791/upload/drive/'));
+        if (!doEnvio && !PERMITIDOS.some((p) => url.startsWith(p))) { problemas++; console.log(`ENDEREÇO EXTERNO ${url} em ${onde}`); }
       }
     });
   }

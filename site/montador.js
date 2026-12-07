@@ -1051,7 +1051,8 @@
   const ERROS_ENVIO = {
     SEM_CONEXAO: 'Sem conexão com a internet. Confira e tente de novo.',
     NAO_CONFIGURADO: 'Envio indisponível no momento. Avise a Zavari pelo WhatsApp.',
-    GRANDE_DEMAIS: 'Arquivo grande demais para um envio só. Divida a fila em duas.',
+    GRANDE_DEMAIS: 'Fila grande demais (o limite é 300 MB). Divida em duas filas.',
+    DRIVE: 'O envio foi interrompido. Tente de novo.',
     MUITOS_ENVIOS: 'Muitos envios seguidos. Aguarde alguns minutos e tente de novo.',
     DADOS: 'Confira nome, telefone, dia e horário.',
   };
@@ -1085,15 +1086,25 @@
     const zap = WHATSAPP[Number((document.querySelector('input[name="zap"]:checked') || {}).value || 0)];
     enviando = true;
     $('formEnviar').hidden = true; $('envAndamento').hidden = false;
+    $('envFalha').hidden = true; $('envNaoFeche').hidden = false;
     $('modalEnviar').querySelector('[data-fechar]').disabled = true;
     const passo = (txt, f) => { $('envBarra').style.width = Math.round(f * 100) + '%'; $('envInfo').textContent = txt; };
+    const tela = await manterTelaAcesa(); // no celular a tela não apaga no meio do envio
+    let metros = fmt(comprimento() / 1000, 2), tamanhoMB = 0;
     try {
       passo('Gerando o arquivo… 0%', 0);
       const { blob, L } = await gerarArquivo((f) => passo(f < 1 ? `Gerando o arquivo… ${Math.round(f * 100)}%` : 'Gerando o arquivo… finalizando', f * 0.5));
-      const metros = fmt(L / 1000, 2);
-      passo('Enviando… 0%', 0.5);
-      const r = await Servidor.enviarArquivo(blob, { nome, telefone, retirada, metros, artes: String(est.pecas.length) },
-        (f) => passo(`Enviando… ${Math.round(f * 100)}% de ${fmt(blob.size / 1048576, 1)} MB`, 0.5 + f * 0.5));
+      metros = fmt(L / 1000, 2);
+      tamanhoMB = blob.size / 1048576;
+      if (blob.size > 300 * 1048576) throw new Error('GRANDE:' + Math.round(tamanhoMB));
+      passo('Enviando…', 0.5);
+      const inicio = Date.now();
+      const r = await Servidor.enviarArquivo(blob, { nome, telefone, retirada, metros, artes: String(est.pecas.length) }, (feito, total) => {
+        const seg = (Date.now() - inicio) / 1000, falta = feito > 0 && seg > 3 ? ((total - feito) * seg) / feito : 0;
+        const resto = falta ? ' · faltam ~' + (falta < 60 ? Math.max(5, Math.round(falta / 5) * 5) + ' s' : Math.round(falta / 60) + ' min') : '';
+        const casas = total < 10 * 1048576 ? 1 : 0;
+        passo(`Enviando ${fmt(feito / 1048576, casas)} de ${fmt(total / 1048576, casas)} MB${resto}`, 0.5 + (feito / total) * 0.5);
+      });
       if (!r.ok) throw new Error(r.erro || 'ERRO');
       passo('Enviado', 1);
       const msg = [
@@ -1110,13 +1121,29 @@
       $('envAndamento').hidden = true; $('envPronto').hidden = false;
       $('tituloEnviar').textContent = 'Pedido enviado';
     } catch (err) {
-      $('envInfo').textContent = ERROS_ENVIO[err.message] || 'Não foi possível enviar. Tente de novo.';
+      const grande = /^GRANDE:(\d+)/.exec(err.message);
+      $('envInfo').textContent = grande ? `Fila grande demais (${grande[1]} MB; o limite é 300 MB). Divida em duas filas.`
+        : ERROS_ENVIO[err.message] || 'Não foi possível enviar. Tente de novo.';
+      $('envNaoFeche').hidden = true;
+      // se não deu de jeito nenhum, o cliente avisa a Zavari (com os dados) para o pedido não se perder
+      if (!grande && err.message !== 'DADOS' && err.message !== 'MUITOS_ENVIOS') {
+        const msg = ['Meu envio falhou · Fila DTF', 'Nome: ' + nome, 'Telefone: ' + telefone, 'Retirada: ' + retirada,
+          `Filme: 57 cm × ${metros} m · ${est.pecas.length} ${est.pecas.length === 1 ? 'arte' : 'artes'}` + (tamanhoMB ? ` · ${fmt(tamanhoMB, 0)} MB` : '')].join('\n');
+        $('envFalhaZap').href = 'https://wa.me/' + zap.numero + '?text=' + encodeURIComponent(msg);
+        $('envFalha').hidden = false;
+      }
       $('formEnviar').hidden = false;
     } finally {
       enviando = false;
+      if (tela) tela.release().catch(() => {});
       $('modalEnviar').querySelector('[data-fechar]').disabled = false;
     }
   });
+  // Durante o envio: o navegador pergunta antes de fechar ou recarregar a página, e a tela fica acesa
+  addEventListener('beforeunload', (e) => { if (enviando) { e.preventDefault(); e.returnValue = ''; } });
+  async function manterTelaAcesa() {
+    try { return navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch (_) { return null; }
+  }
 
   // ---------- administrador ----------
   // Cadeado discreto no canto: com o PIN (conferido no servidor) aparecem "Baixar PNG" e os pedidos.

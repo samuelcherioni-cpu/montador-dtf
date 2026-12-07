@@ -23,11 +23,20 @@ function bate(meta, q) {
   return true;
 }
 
+// CORS como o do Google: o navegador do cliente manda as partes direto para a sessão de envio
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'PUT, POST, OPTIONS',
+  'access-control-allow-headers': 'content-range, content-type', 'access-control-expose-headers': 'range' };
+let falharEm = 0, tipoFalha = ''; // GET /_falhar?n=2[&tipo=503] derruba (ou responde 503) na 2ª parte (teste de retomar)
+
 http.createServer(async (req, res) => {
   const u = new URL(req.url, BASE);
+  if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+  if (u.pathname === '/_falhar') { falharEm = Number(u.searchParams.get('n')) || 0; tipoFalha = u.searchParams.get('tipo') || ''; return enviar(res, 200, { falharEm, tipoFalha }); }
   const corpo = await lerCorpo(req);
   const autorizado = req.headers.authorization === 'Bearer token-falso';
   if (u.pathname === '/token') return enviar(res, 200, { access_token: 'token-falso', expires_in: 3600 });
+  const idEnvio = u.pathname === '/upload/drive/v3/files' && u.searchParams.get('upload_id');
+  if (idEnvio && req.method === 'PUT') return parte(req, res, idEnvio, corpo);
   if (!autorizado && !u.pathname.startsWith('/sessao/')) return enviar(res, 401, { erro: 'sem token' });
 
   if (u.pathname === '/drive/v3/files' && req.method === 'GET') {
@@ -43,8 +52,8 @@ http.createServer(async (req, res) => {
   }
   if (u.pathname === '/upload/drive/v3/files' && u.searchParams.get('uploadType') === 'resumable') {
     const s = 's' + ++seq;
-    sessoes.set(s, { meta: JSON.parse(corpo), tamanho: Number(req.headers['x-upload-content-length']) });
-    res.writeHead(200, { location: BASE + '/sessao/' + s }); return res.end();
+    sessoes.set(s, { meta: JSON.parse(corpo), tamanho: Number(req.headers['x-upload-content-length']), partes: [], recebido: 0, origem: req.headers.origin || '' });
+    res.writeHead(200, { location: BASE + '/upload/drive/v3/files?uploadType=resumable&upload_id=' + s }); return res.end();
   }
   const sessao = u.pathname.match(/^\/sessao\/(\w+)$/);
   if (sessao && req.method === 'PUT') {
@@ -66,3 +75,30 @@ http.createServer(async (req, res) => {
   }
   enviar(res, 404, { erro: 'rota desconhecida ' + req.method + ' ' + u.pathname });
 }).listen(PORTA, '127.0.0.1', () => console.log('[google falso] ' + BASE));
+
+// Uma parte do envio em partes: "bytes a-b/total" grava; "bytes */total" só diz quanto já chegou
+function parte(req, res, id, corpo) {
+  const s = sessoes.get(id);
+  if (!s) return enviar(res, 404, { erro: 'sessão desconhecida' }, CORS);
+  const faixa = String(req.headers['content-range'] || '');
+  const andamento = () => { res.writeHead(308, { ...CORS, ...(s.recebido ? { range: 'bytes=0-' + (s.recebido - 1) } : {}) }); res.end(); };
+  if (/^bytes \*\/\d+$/.test(faixa)) return s.fim ? enviar(res, 200, { id: s.fim }, CORS) : andamento();
+  const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(faixa);
+  if (!m || Number(m[3]) !== s.tamanho || Number(m[2]) - Number(m[1]) + 1 !== corpo.length) return enviar(res, 400, { erro: 'faixa inválida ' + faixa }, CORS);
+  if (falharEm && --falharEm === 0) {
+    if (tipoFalha === '503') { console.log('[google falso] respondendo 503 de propósito'); return enviar(res, 503, { erro: 'teste' }, CORS); }
+    console.log('[google falso] derrubando a conexão de propósito'); return req.socket.destroy();
+  }
+  const a = Number(m[1]);
+  if (a > s.recebido) return enviar(res, 400, { erro: 'buraco: esperava ' + s.recebido + ', veio ' + a }, CORS);
+  // pedaço repetido (retomada): aproveita só o que ainda não tinha chegado
+  const novo = corpo.subarray(s.recebido - a);
+  if (novo.length) { s.partes.push(Buffer.from(novo)); s.recebido += novo.length; }
+  if (s.recebido < s.tamanho) return andamento();
+  const bytes = Buffer.concat(s.partes);
+  const meta = { ...s.meta, id: 'f' + ++seq, size: bytes.length, createdTime: new Date().toISOString() };
+  arquivos.set(meta.id, { meta, bytes });
+  s.fim = meta.id; s.partes = [];
+  console.log(`[google falso] gravado em partes ${meta.name} (${bytes.length} bytes, sha256 ${require('crypto').createHash('sha256').update(bytes).digest('hex').slice(0, 16)}, origem ${s.origem || '-'})`);
+  return enviar(res, 200, { id: meta.id }, CORS);
+}

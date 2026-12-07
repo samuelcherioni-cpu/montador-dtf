@@ -66,19 +66,42 @@ function cortar(chave, valor) {
   return v;
 }
 
-// Grava o PNG direto da requisição do cliente para o Drive (envio retomável), sem guardar na memória
-export async function gravarPedido(env, { codigo, pedido, corpo, tamanho }) {
+// Abre o envio retomável do PNG no Drive e devolve o endereço da sessão. Esse endereço só serve para
+// gravar este arquivo (não lê nada do Drive). Com `origem`, o Google aceita que o próprio navegador do
+// cliente mande as partes direto (CORS), sem passar pela Cloudflare (que recusa envios acima de 100 MB).
+export async function abrirEnvio(env, { codigo, pedido, tamanho, origem }) {
   const props = { fila: 'pedido', codigo };
   for (const [k, v] of Object.entries(pedido)) props[k] = cortar(k, v);
   const nome = `${codigo} · ${pedido.nome} · ${pedido.metros} m.png`.replace(/[\\/]/g, '-');
   const descricao = `Cliente: ${pedido.nome}\nTelefone: ${pedido.telefone}\nRetirada: ${pedido.retirada}\nFilme: 57 cm × ${pedido.metros} m · ${pedido.artes} artes`;
+  const cab = { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'image/png', 'x-upload-content-length': String(tamanho) };
+  if (origem) cab.origin = origem;
   const sessao = await api(env, '/upload/drive/v3/files?uploadType=resumable&fields=id', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'image/png', 'x-upload-content-length': String(tamanho) },
+    method: 'POST', headers: cab,
     body: JSON.stringify({ name: nome, parents: [await pasta(env)], mimeType: 'image/png', description: descricao, appProperties: props }),
   });
   const destino = sessao.headers.get('location');
-  if (!destino || !destino.startsWith(API(env) + '/')) throw new ErroDrive('DRIVE_SESSAO');
+  if (!destino || !destino.startsWith(API(env) + '/upload/drive/')) throw new ErroDrive('DRIVE_SESSAO');
+  return destino;
+}
+
+// Endereço de sessão de envio válido (só o do próprio Google Drive, nunca outro endereço)
+export const envioValido = (env, url) => typeof url === 'string' && url.startsWith(API(env) + '/upload/drive/v3/files?') && /[?&]upload_id=/.test(url) && url.length < 2000;
+
+// Quanto da sessão já chegou ao Google: { fim: true } ou { recebido: bytes }
+export async function estadoDoEnvio(env, destino, tamanho) {
+  const r = await fetch(destino, { method: 'PUT', headers: { 'content-range': `bytes */${tamanho}` } });
+  if (r.status === 200 || r.status === 201) return { fim: true };
+  if (r.status === 308) {
+    const m = /bytes=0-(\d+)/.exec(r.headers.get('range') || '');
+    return { recebido: m ? Number(m[1]) + 1 : 0 };
+  }
+  throw new ErroDrive('DRIVE_ESTADO ' + r.status);
+}
+
+// Grava o PNG direto da requisição do cliente para o Drive (envio inteiro, de até 95 MB; página antiga)
+export async function gravarPedido(env, { codigo, pedido, corpo, tamanho }) {
+  const destino = await abrirEnvio(env, { codigo, pedido, tamanho });
   // tamanho fixo: o Google exige saber o tamanho do arquivo enviado
   const { readable, writable } = new FixedLengthStream(tamanho);
   corpo.pipeTo(writable).catch(() => {});
