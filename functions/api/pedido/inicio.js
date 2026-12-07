@@ -5,7 +5,7 @@
 import { json, novoCodigo, texto, bloqueado, contar, ipDe } from '../../_comum.js';
 import { driveConfigurado, abrirEnvio } from '../../_drive.js';
 
-export const MAX_BYTES = 300 * 1024 * 1024; // 300 MB por fila (decisão do Samuel)
+export const MAX_BYTES = 500 * 1024 * 1024; // 500 MB por fila (decisão do Samuel)
 const MAX_PEDIDOS = 20, JANELA_MS = 60 * 60 * 1000; // por IP, por hora (evita abuso do armazenamento)
 
 export async function onRequestPost({ request, env }) {

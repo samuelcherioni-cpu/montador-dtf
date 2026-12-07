@@ -1051,7 +1051,7 @@
   const ERROS_ENVIO = {
     SEM_CONEXAO: 'Sem conexão com a internet. Confira e tente de novo.',
     NAO_CONFIGURADO: 'Envio indisponível no momento. Avise a Zavari pelo WhatsApp.',
-    GRANDE_DEMAIS: 'Fila grande demais (o limite é 300 MB). Divida em duas filas.',
+    GRANDE_DEMAIS: 'Fila grande demais (o limite é 500 MB). Divida em duas filas.',
     DRIVE: 'O envio foi interrompido. Tente de novo.',
     MUITOS_ENVIOS: 'Muitos envios seguidos. Aguarde alguns minutos e tente de novo.',
     DADOS: 'Confira nome, telefone, dia e horário.',
@@ -1096,7 +1096,7 @@
       const { blob, L } = await gerarArquivo((f) => passo(f < 1 ? `Gerando o arquivo… ${Math.round(f * 100)}%` : 'Gerando o arquivo… finalizando', f * 0.5));
       metros = fmt(L / 1000, 2);
       tamanhoMB = blob.size / 1048576;
-      if (blob.size > 300 * 1048576) throw new Error('GRANDE:' + Math.round(tamanhoMB));
+      if (blob.size > 500 * 1048576) throw new Error('GRANDE:' + Math.round(tamanhoMB));
       passo('Enviando…', 0.5);
       const inicio = Date.now();
       const r = await Servidor.enviarArquivo(blob, { nome, telefone, retirada, metros, artes: String(est.pecas.length) }, (feito, total) => {
@@ -1122,7 +1122,7 @@
       $('tituloEnviar').textContent = 'Pedido enviado';
     } catch (err) {
       const grande = /^GRANDE:(\d+)/.exec(err.message);
-      $('envInfo').textContent = grande ? `Fila grande demais (${grande[1]} MB; o limite é 300 MB). Divida em duas filas.`
+      $('envInfo').textContent = grande ? `Fila grande demais (${grande[1]} MB; o limite é 500 MB). Divida em duas filas.`
         : ERROS_ENVIO[err.message] || 'Não foi possível enviar. Tente de novo.';
       $('envNaoFeche').hidden = true;
       // se não deu de jeito nenhum, o cliente avisa a Zavari (com os dados) para o pedido não se perder

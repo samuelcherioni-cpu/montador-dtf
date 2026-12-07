@@ -9,7 +9,7 @@
   // no computador de teste, o Google falso responde em 127.0.0.1
   const LOCAL = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   const GOOGLE_FALSO = 'http://127.0.0.1:8791/upload/drive/';
-  const MAX_BYTES = 300 * 1024 * 1024;
+  const MAX_BYTES = 500 * 1024 * 1024;
   const PARTE = 32 * 1024 * 1024;         // múltiplo de 256 KB, como o Google exige
   const TEMPO_PARTE_MS = 3 * 60 * 1000, TENTATIVAS = 3;
 
