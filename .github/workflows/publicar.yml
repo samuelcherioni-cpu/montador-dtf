@@ -113,8 +113,11 @@ jobs:
 
   # O endereço antigo (GitHub Pages) vira só um redirecionamento para o novo, para ninguém continuar
   # usando uma versão que deixava baixar o PNG.
+  # Só roda quando o redirecionamento muda (ou à mão): a página é sempre a mesma e o envio ao GitHub Pages
+  # às vezes falha à toa ("No artifacts named github-pages"), dando alarme falso numa publicação que deu certo.
   redirecionar:
     needs: cloudflare
+    if: github.event_name == 'workflow_dispatch' || contains(join(github.event.commits.*.modified, ' '), 'redirecionar/') || contains(join(github.event.commits.*.added, ' '), 'redirecionar/')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
