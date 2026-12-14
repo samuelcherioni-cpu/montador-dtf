@@ -372,7 +372,11 @@
     for (const f of png) {
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: ehJpg(f) ? 'image/jpeg' : 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        // Cópia do arquivo guardada na memória (o PNG comprimido, poucos MB): o arquivo no disco pode mudar
+        // ou sumir depois de adicionado (Google Drive sincronizando, arte exportada de novo com o mesmo nome),
+        // e aí o navegador não consegue mais lê-lo na hora de gerar o PNG final.
+        const copia = new Blob([bytes], { type: ehJpg(f) ? 'image/jpeg' : 'image/png' });
+        const bitmap = await createImageBitmap(copia, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
         const dpiArq = Png.lerDPI(bytes);
         const dpiUso = dpiArq && dpiArq >= 50 && dpiArq <= 2400 ? dpiArq : DPI;
         let w = (bitmap.width / dpiUso) * 25.4, h = (bitmap.height / dpiUso) * 25.4;
@@ -383,7 +387,7 @@
         const nativo = !reduzida && Math.abs(dpiUso - DPI) < 1;
         const mini = await previa(bitmap);
         const arte = {
-          id: 'a' + ++seq, nome: f.name.replace(/\.(png|jpe?g)$/i, ''), arquivo: f, url: URL.createObjectURL(f),
+          id: 'a' + ++seq, nome: f.name.replace(/\.(png|jpe?g)$/i, ''), arquivo: copia, url: URL.createObjectURL(copia),
           previa: mini.url, mini: mini.bitmap, giro: 'auto',
           pxW: bitmap.width, pxH: bitmap.height, w: arred(w), h: arred(h), rot: 0, travado: true,
           transparente: temTransparencia(bitmap), qtd: 1, nativo, dura: !ehJpg(f) && bordaDura(bitmap), // JPG não tem borda transparente: ao mudar o tamanho, suaviza
@@ -887,6 +891,14 @@
     return `fila-dtf-57cm-${fmt(L / 1000, 2)}m${id ? '-' + id : ''}.png`;
   }
 
+  // Mensagem curta do que impediu gerar o PNG (com o motivo técnico entre parênteses, para diagnóstico)
+  function motivoDaFalha(e) {
+    const m = String((e && e.message) || e || '');
+    if (/^ARTE:/.test(m)) return `A arte "${m.slice(5)}" não pôde ser lida. Remova e adicione de novo, depois gere outra vez.`;
+    const tec = ((e && e.name) || 'Erro') + (m ? ': ' + m.slice(0, 80) : '');
+    return `Tente um comprimento menor ou feche outras abas e gere de novo. (${tec})`;
+  }
+
   // Gera o PNG da fila (300 DPI, borda dura, beirada pintada). aoProgresso(f) recebe de 0 a 1.
   async function gerarArquivo(aoProgresso) {
     const L = comprimento();
@@ -908,7 +920,12 @@
     for (const q of pecas) ultimaLinha.set(q.a.id, Math.max(ultimaLinha.get(q.a.id) || 0, q.y + q.h));
     const abertas = new Map();
     const abrir = async (a) => {
-      if (!abertas.has(a.id)) abertas.set(a.id, await createImageBitmap(a.arquivo, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+      if (!abertas.has(a.id)) {
+        let b;
+        try { b = await createImageBitmap(a.arquivo, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+        catch (e) { throw new Error('ARTE:' + a.nome); } // a tela diz qual arte não abriu
+        abertas.set(a.id, b);
+      }
       return abertas.get(a.id);
     };
     const cv = document.createElement('canvas');
@@ -1018,7 +1035,7 @@
       $('baixarInfo').textContent = `${a.download} · ${fmt(blob.size / 1048576, 1)} MB`;
     } catch (e) {
       $('tituloBaixar').textContent = 'Não foi possível gerar';
-      $('baixarInfo').textContent = 'Tente um comprimento menor ou feche outras abas e gere de novo.';
+      $('baixarInfo').textContent = motivoDaFalha(e);
     } finally {
       gerando = false;
       $('modalBaixar').querySelector('[data-fechar]').disabled = false;
@@ -1123,7 +1140,7 @@
     } catch (err) {
       const grande = /^GRANDE:(\d+)/.exec(err.message);
       $('envInfo').textContent = grande ? `Fila grande demais (${grande[1]} MB; o limite é 500 MB). Divida em duas filas.`
-        : ERROS_ENVIO[err.message] || 'Não foi possível enviar. Tente de novo.';
+        : ERROS_ENVIO[err.message] || (/^ARTE:/.test(err.message) ? motivoDaFalha(err) : 'Não foi possível enviar. Tente de novo.');
       $('envNaoFeche').hidden = true;
       // se não deu de jeito nenhum, o cliente avisa a Zavari (com os dados) para o pedido não se perder
       if (!grande && err.message !== 'DADOS' && err.message !== 'MUITOS_ENVIOS') {
