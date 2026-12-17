@@ -136,11 +136,9 @@
         if (m.id !== pedidoAtual) return;
         if (m.tipo === 'melhor' && !m.fora.length && m.fundo < melhorFundo - 0.01) {
           melhorFundo = m.fundo;
-          const deitadasAntes = est.pecas.map((p) => deitada(p.rot)).join();
           aplicar(m.pos);
           desenhar();
-          // a lista só é redesenhada se mudou o que ela mostra (e nunca com alguém digitando nela)
-          if (deitadasAntes !== est.pecas.map((p) => deitada(p.rot)).join() && !$('lista').contains(document.activeElement)) desenharLista();
+          desenharLista(); // só troca o texto das etiquetas: os cartões ficam parados e editáveis
         } else if (m.tipo === 'fim') terminou(t);
       };
       t.onerror = () => terminou(t);
@@ -541,6 +539,37 @@
   };
   const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[n]}</svg>`;
 
+  // Posição no filme: sempre presente, numa linha própria, para o cartão não mudar de altura no encaixe
+  function seloPosicao(a) {
+    if (a.giro !== 'auto') return '<button class="selo ok selo-botao" data-acao="auto" type="button">Giro manual · voltar ao automático</button>';
+    const deitadas = est.pecas.filter((p) => p.arte === a.id && deitada(p.rot)).length;
+    return `<span class="selo ok">${!deitadas ? 'Em pé no filme' : deitadas === a.qtd ? 'Deitada no filme' : deitadas + ' de ' + a.qtd + ' deitadas no filme'}</span>`;
+  }
+  function selosAviso(a) {
+    const dpi = dpiEfetivo(a);
+    return (dpi < DPI_MINIMO ? `<span class="selo atencao">Resolução baixa · ${Math.round(dpi)} DPI</span>` : '')
+      + (a.transparente ? '' : '<span class="selo atencao">Sem fundo transparente</span>');
+  }
+  function atualizarCartao(c, a, marcada) {
+    c.classList.toggle('marcada', marcada);
+    const valores = { w: fmtCampo(a.w), h: fmtCampo(a.h), qtd: String(a.qtd) };
+    for (const inp of c.querySelectorAll('input[data-campo]')) {
+      const v = valores[inp.dataset.campo];
+      if (!inp.dataset.digitando && inp.value !== v) inp.value = v; // nunca por cima do que está sendo digitado
+    }
+    const trava = c.querySelector('[data-acao="travar"]');
+    if (trava.classList.contains('ativo') !== !!a.travado) {
+      trava.classList.toggle('ativo', !!a.travado);
+      trava.title = a.travado ? 'Proporção travada' : 'Proporção livre';
+      trava.innerHTML = svg(a.travado ? 'fechado' : 'aberto');
+    }
+    c.querySelector('[data-acao="girar"]').classList.toggle('ativo', a.giro !== 'auto');
+    for (const [parte, html] of [['posicao', seloPosicao(a)], ['avisos', selosAviso(a)]]) {
+      const p = c.querySelector(`[data-parte="${parte}"]`);
+      if (p.dataset.html !== html) { p.innerHTML = html; p.dataset.html = html; }
+    }
+  }
+
   function desenharLista() {
     const el = $('lista');
     if (!est.artes.length) {
@@ -550,14 +579,14 @@
       return;
     }
     const selArtes = new Set([...est.sel].map((id) => (est.pecas.find((p) => p.id === id) || {}).arte));
+    // As mesmas artes, na mesma ordem: atualiza os cartões no lugar. Recriar a lista a cada melhora do
+    // encaixe fazia os cartões pularem e tirava o campo da mão de quem estava editando.
+    const cartoes = [...el.querySelectorAll('[data-arte]')];
+    if (cartoes.length === est.artes.length && cartoes.every((c, i) => c.dataset.arte === est.artes[i].id)) {
+      est.artes.forEach((a, i) => atualizarCartao(cartoes[i], a, selArtes.has(a.id)));
+      return;
+    }
     el.innerHTML = est.artes.map((a) => {
-      const dpi = dpiEfetivo(a);
-      const selos = [];
-      if (dpi < DPI_MINIMO) selos.push(`<span class="selo atencao">Resolução baixa · ${Math.round(dpi)} DPI</span>`);
-      if (!a.transparente) selos.push('<span class="selo atencao">Sem fundo transparente</span>');
-      const deitadas = est.pecas.filter((p) => p.arte === a.id && deitada(p.rot)).length;
-      if (deitadas && a.giro === 'auto') selos.push(`<span class="selo ok">${deitadas === a.qtd ? 'Deitada no filme' : deitadas + ' de ' + a.qtd + ' deitadas no filme'}</span>`);
-      if (a.giro !== 'auto') selos.push('<button class="selo ok selo-botao" data-acao="auto" type="button">Giro manual · voltar ao automático</button>');
       return `<article class="arte glass brilho${selArtes.has(a.id) ? ' marcada' : ''}" data-arte="${a.id}">
         <div class="mini"><img src="${a.previa}" alt=""></div>
         <div class="arte-info">
@@ -580,7 +609,8 @@
             <button class="btn btn-ghost btn-icone" data-acao="duplicar" type="button" title="Duplicar" aria-label="Duplicar">${svg('duplicar')}</button>
             <button class="btn btn-ghost btn-icone perigo" data-acao="remover" type="button" title="Remover arte" aria-label="Remover arte">${svg('lixo')}</button>
           </div>
-          ${selos.length ? `<div class="selos">${selos.join('')}</div>` : ''}
+          <div class="selos" data-parte="posicao">${seloPosicao(a)}</div>
+          <div class="selos" data-parte="avisos">${selosAviso(a)}</div>
         </div>
       </article>`;
     }).join('') + `<div class="lista-fim"><button class="btn btn-ghost" data-acao="adicionar" type="button">${svg('mais')}Adicionar artes</button></div>`;
@@ -609,9 +639,13 @@
     if (e.target.id === 'vazio' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); $('arquivos').click(); }
     if (e.key === 'Enter' && e.target.matches('input[data-campo]')) e.target.blur();
   });
+  // enquanto a pessoa digita, o encaixe em segundo plano não mexe no campo
+  $('lista').addEventListener('input', (e) => { if (e.target.matches('input[data-campo]')) e.target.dataset.digitando = '1'; });
+  $('lista').addEventListener('focusout', (e) => { if (e.target.matches('input[data-campo]')) delete e.target.dataset.digitando; });
   $('lista').addEventListener('change', (e) => {
     const inp = e.target.closest('[data-campo]');
     if (!inp) return;
+    delete inp.dataset.digitando;
     const arte = arteDe(inp.closest('[data-arte]').dataset.arte);
     if (!arte) return;
     const v = parseFloat(String(inp.value).replace(',', '.'));

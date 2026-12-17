@@ -168,6 +168,8 @@ button:disabled { cursor: default; opacity: 0.5; }
 .qtd .input { width: 52px; }
 .qtd small { color: var(--faint); font-size: 0.72rem; margin-right: 2px; }
 .selos { display: flex; flex-wrap: wrap; gap: 6px; }
+.selos:empty { display: none; }
+.selo { line-height: 1.5; }
 .selo { font-size: 0.68rem; padding: 1px 8px; border-radius: 999px; border: 1px solid; }
 .selo.atencao { color: var(--atencao); border-color: rgba(255, 179, 107, 0.4); background: rgba(255, 179, 107, 0.08); }
 .selo.ok { color: var(--ok); border-color: rgba(134, 227, 173, 0.35); background: rgba(134, 227, 173, 0.06); }
