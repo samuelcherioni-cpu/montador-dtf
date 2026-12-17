@@ -66,5 +66,9 @@ export function novoCodigo() {
 }
 export const codigoValido = (c) => /^[A-HJ-NP-Z2-9]{6}$/.test(c || '');
 
+// Data para nome de arquivo, no horário de Brasília: 17-12-2026
+export const dataArquivo = (quando) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' })
+  .format(quando ? new Date(quando) : new Date()).replace(/\//g, '-');
+
 // Texto curto e limpo vindo do cliente (vai para o nome do arquivo e para a lista de pedidos)
 export const texto = (v, max) => String(v || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);

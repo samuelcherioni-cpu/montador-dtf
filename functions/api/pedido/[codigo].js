@@ -1,7 +1,7 @@
 // GET /api/pedido/CODIGO — baixa o PNG de um pedido. Só com a sessão de admin.
 // Sem sessão (ex.: alguém abriu o link do WhatsApp), vai para a tela da Fila DTF que pede o PIN e
 // depois volta para cá.
-import { ehAdmin, codigoValido } from '../../_comum.js';
+import { ehAdmin, codigoValido, dataArquivo } from '../../_comum.js';
 import { driveConfigurado, acharPedido, baixarPedido } from '../../_drive.js';
 
 export async function onRequestGet({ request, env, params }) {
@@ -21,7 +21,7 @@ export async function onRequestGet({ request, env, params }) {
   }
   if (!arq) return new Response('Pedido não encontrado (pode ter passado de 30 dias: veja a lixeira do Drive).', { status: 404 });
   const m = arq.appProperties || {};
-  const nome = `fila-dtf-${codigo}-${(m.nome || 'cliente').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').slice(0, 30)}-${m.metros || ''}m.png`;
+  const nome = `fila-dtf-${dataArquivo(m.criado || arq.createdTime)}-${codigo}-${(m.nome || 'cliente').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').slice(0, 30)}-${m.metros || ''}m.png`;
   return new Response(obj.body, {
     headers: {
       'content-type': 'image/png',

@@ -888,7 +888,9 @@
 
   function nomeArquivo(L) {
     const id = est.ident.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
-    return `fila-dtf-57cm-${fmt(L / 1000, 2)}m${id ? '-' + id : ''}.png`;
+    const d = new Date(), dd = (n) => String(n).padStart(2, '0');
+    const data = `${dd(d.getDate())}-${dd(d.getMonth() + 1)}-${d.getFullYear()}`; // dia em que foi salvo
+    return `fila-dtf-${data}-57cm-${fmt(L / 1000, 2)}m${id ? '-' + id : ''}.png`;
   }
 
   // Mensagem curta do que impediu gerar o PNG (com o motivo técnico entre parênteses, para diagnóstico)

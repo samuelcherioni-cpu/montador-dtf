@@ -5,6 +5,8 @@
 //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET — o "app" criado no Google Cloud
 //   GOOGLE_REFRESH_TOKEN                   — a autorização dada uma vez pela conta Google do Drive
 
+import { dataArquivo } from './_comum.js';
+
 const API = (env) => env.GOOGLE_TESTE || 'https://www.googleapis.com';
 const TOKEN = (env) => (env.GOOGLE_TESTE ? env.GOOGLE_TESTE + '/token' : 'https://oauth2.googleapis.com/token');
 const PASTA = 'Pedidos Fila DTF';
@@ -72,7 +74,7 @@ function cortar(chave, valor) {
 export async function abrirEnvio(env, { codigo, pedido, tamanho, origem }) {
   const props = { fila: 'pedido', codigo };
   for (const [k, v] of Object.entries(pedido)) props[k] = cortar(k, v);
-  const nome = `${codigo} · ${pedido.nome} · ${pedido.metros} m.png`.replace(/[\\/]/g, '-');
+  const nome = `${dataArquivo(pedido.criado)} · ${codigo} · ${pedido.nome} · ${pedido.metros} m.png`.replace(/[\\/]/g, '-');
   const descricao = `Cliente: ${pedido.nome}\nTelefone: ${pedido.telefone}\nRetirada: ${pedido.retirada}\nFilme: 57 cm × ${pedido.metros} m · ${pedido.artes} artes`;
   const cab = { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'image/png', 'x-upload-content-length': String(tamanho) };
   if (origem) cab.origin = origem;
