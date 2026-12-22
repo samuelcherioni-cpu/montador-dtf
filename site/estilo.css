@@ -248,9 +248,12 @@ button:disabled { cursor: default; opacity: 0.5; }
   .campos { grid-template-columns: 1fr; }
 }
 /* quantidade, girar, duplicar e lixeira numa linha só (no computador e a 375 px) */
-.arte-linha { gap: 4px; flex-wrap: nowrap; }
+.arte-linha { gap: 3px; flex-wrap: nowrap; }
+.arte-linha .qtd { gap: 2px; }
 .arte-linha .btn-icone { width: 30px; height: 30px; flex: none; }
-.qtd .input { width: 42px; }
+/* sem as setinhas do navegador (já tem − e +): o número aparece inteiro, até 999 */
+.qtd .input { width: 42px; padding: 0 2px; -moz-appearance: textfield; appearance: textfield; }
+.qtd .input::-webkit-inner-spin-button, .qtd .input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 /* Envio do pedido */
 .form-envio { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
