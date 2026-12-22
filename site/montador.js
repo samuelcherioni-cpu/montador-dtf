@@ -879,13 +879,14 @@
   });
 
   // ---------- gerar o PNG ----------
-  let gerando = false, urlArquivo = null;
+  let gerando = false, urlArquivo = null, controle = null; // controle: cancela a geração em andamento
   function fecharModal() {
-    if (gerando) return;
+    if (gerando && controle) controle.abort(); // para na faixa atual; a fila fica como estava
     $('modalBaixar').hidden = true;
     if (urlArquivo) { URL.revokeObjectURL(urlArquivo); urlArquivo = null; }
   }
-  $('modalBaixar').addEventListener('click', (e) => { if (e.target === $('modalBaixar') || e.target.closest('[data-fechar]')) fecharModal(); });
+  // gerando: só o X (ou Esc) cancela; um clique fora, sem querer, não joga o trabalho fora
+  $('modalBaixar').addEventListener('click', (e) => { if (e.target.closest('[data-fechar]') || (e.target === $('modalBaixar') && !gerando)) fecharModal(); });
 
   // Pintar a beirada: a bordinha branca vem dos pixels da beirada que no PNG original são meio
   // transparentes e de cor clara (o limiar deixa eles visíveis). Cada um recebe a cor do pixel totalmente
@@ -936,7 +937,9 @@
   }
 
   // Gera o PNG da fila (300 DPI, borda dura, beirada pintada). aoProgresso(f) recebe de 0 a 1.
-  async function gerarArquivo(aoProgresso) {
+  // sinal (AbortSignal): cancela entre uma faixa e outra, com o erro CANCELADO.
+  async function gerarArquivo(aoProgresso, sinal) {
+    const seCancelou = () => { if (sinal && sinal.aborted) throw new Error('CANCELADO'); };
     const L = comprimento();
     const altura = Math.round(L * PX_MM);
     if (document.fonts && est.ident) await document.fonts.load(`700 40px Inter`);
@@ -967,9 +970,11 @@
     const cv = document.createElement('canvas');
     cv.width = FILME_PX;
     const ctx = cv.getContext('2d'); // na placa de vídeo: desenhar as artes grandes fica rápido; lê só uma vez por faixa
-    const partes = await Png.gerarPNG({
+    let partes;
+    try { partes = await Png.gerarPNG({
       largura: FILME_PX, altura, dpi: DPI, alturaFaixa: 512,
       faixa: async (y0, n) => {
+        seCancelou();
         // A faixa é desenhada com BEIRADA linhas a mais em cima e embaixo: a pintura da beirada precisa
         // enxergar os vizinhos da faixa de cima e da de baixo (senão ficaria uma emenda entre faixas).
         const y0real = y0, nreal = n;
@@ -1033,34 +1038,38 @@
           else if (dados[i]) { dados[i] = 0; dados[i - 1] = 0; dados[i - 2] = 0; dados[i - 3] = 0; }
         }
         await ceder(); // deixa a tela respirar
+        seCancelou();
         const ini = (y0real - y0) * FILME_PX * 4;
         return dados.subarray(ini, ini + nreal * FILME_PX * 4);
       },
       aoProgresso,
-    });
+    }); } finally { for (const b of abertas.values()) if (b.close) b.close(); } // cancelou ou falhou: solta as imagens
+    seCancelou();
     const blob = new Blob(partes, { type: 'image/png' });
     return { blob, L };
   }
 
   $('btnBaixar').addEventListener('click', async () => {
     // baixar o PNG é só do administrador (o cliente envia para a Zavari)
+    while (gerando && controle.signal.aborted) await ceder(); // a geração cancelada ainda termina a faixa atual
     if (gerando || $('btnBaixar').disabled || !est.admin) return;
     const L = comprimento();
     const altura = Math.round(L * PX_MM);
     gerando = true;
+    const meu = controle = new AbortController();
     $('modalBaixar').hidden = false;
     $('baixarSalvar').hidden = true;
-    $('modalBaixar').querySelector('[data-fechar]').disabled = true;
     $('tituloBaixar').textContent = 'Gerando PNG';
     $('baixarResumo').textContent = `57 cm × ${metrosTxt(L)} · ${FILME_PX} × ${altura} px · 300 DPI`;
     $('baixarBarra').style.width = '0%';
     $('baixarInfo').textContent = '0%';
     try {
       const { blob } = await gerarArquivo((f) => {
+        if (meu.signal.aborted) return;
         const pct = Math.round(f * 100);
         $('baixarBarra').style.width = pct + '%';
         $('baixarInfo').textContent = pct < 100 ? pct + '%' : 'Finalizando…';
-      });
+      }, meu.signal);
       urlArquivo = URL.createObjectURL(blob);
       const a = $('baixarSalvar');
       a.href = urlArquivo;
@@ -1070,11 +1079,11 @@
       $('baixarBarra').style.width = '100%';
       $('baixarInfo').textContent = `${a.download} · ${fmt(blob.size / 1048576, 1)} MB`;
     } catch (e) {
+      if (e.message === 'CANCELADO') { avisar('Geração cancelada.'); return; }
       $('tituloBaixar').textContent = 'Não foi possível gerar';
       $('baixarInfo').textContent = motivoDaFalha(e);
     } finally {
       gerando = false;
-      $('modalBaixar').querySelector('[data-fechar]').disabled = false;
     }
   });
 
@@ -1109,10 +1118,14 @@
     MUITOS_ENVIOS: 'Muitos envios seguidos. Aguarde alguns minutos e tente de novo.',
     DADOS: 'Confira nome, telefone, dia e horário.',
   };
-  let enviando = false;
+  let enviando = false, gerandoEnvio = null; // gerandoEnvio: controle para cancelar antes de começar a subir
   $('opcoesZap').innerHTML = WHATSAPP.map((z, i) => `<label class="opcao-zap"><input type="radio" name="zap" value="${i}"${i ? '' : ' checked'}> ${z.rotulo}</label>`).join('');
-  function fecharEnvio() { if (!enviando) $('modalEnviar').hidden = true; }
-  $('modalEnviar').addEventListener('click', (e) => { if (e.target === $('modalEnviar') || e.target.closest('[data-fechar]')) fecharEnvio(); });
+  function fecharEnvio() {
+    if (gerandoEnvio) gerandoEnvio.abort();
+    else if (enviando) return;
+    $('modalEnviar').hidden = true;
+  }
+  $('modalEnviar').addEventListener('click', (e) => { if (e.target.closest('[data-fechar]') || (e.target === $('modalEnviar') && !enviando)) fecharEnvio(); });
   $('btnEnviar').addEventListener('click', () => {
     if ($('btnEnviar').disabled) return;
     const L = comprimento();
@@ -1125,6 +1138,7 @@
   const dataBR = (iso) => { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; };
   $('formEnviar').addEventListener('submit', async (e) => {
     e.preventDefault();
+    while (enviando && gerandoEnvio && gerandoEnvio.signal.aborted) await ceder(); // termina de cancelar o anterior
     if (enviando) return;
     const nome = $('envNome').value.trim(), telefone = $('envTelefone').value.trim();
     if (telefone.replace(/\D/g, '').length < 10) { $('envTelefone').focus(); avisar('Telefone com DDD, ex.: (16) 90000-0000.', true); return; }
@@ -1138,15 +1152,17 @@
     const retirada = `${dataBR($('envDia').value)} às ${$('envHora').value}`;
     const zap = WHATSAPP[Number((document.querySelector('input[name="zap"]:checked') || {}).value || 0)];
     enviando = true;
+    const meu = gerandoEnvio = new AbortController();
     $('formEnviar').hidden = true; $('envAndamento').hidden = false;
     $('envFalha').hidden = true; $('envNaoFeche').hidden = false;
-    $('modalEnviar').querySelector('[data-fechar]').disabled = true;
-    const passo = (txt, f) => { $('envBarra').style.width = Math.round(f * 100) + '%'; $('envInfo').textContent = txt; };
+    const passo = (txt, f) => { if (meu.signal.aborted) return; $('envBarra').style.width = Math.round(f * 100) + '%'; $('envInfo').textContent = txt; };
     const tela = await manterTelaAcesa(); // no celular a tela não apaga no meio do envio
     let metros = fmt(comprimento() / 1000, 2), tamanhoMB = 0;
     try {
       passo('Gerando o arquivo… 0%', 0);
-      const { blob, L } = await gerarArquivo((f) => passo(f < 1 ? `Gerando o arquivo… ${Math.round(f * 100)}%` : 'Gerando o arquivo… finalizando', f * 0.5));
+      const { blob, L } = await gerarArquivo((f) => passo(f < 1 ? `Gerando o arquivo… ${Math.round(f * 100)}%` : 'Gerando o arquivo… finalizando', f * 0.5), meu.signal);
+      gerandoEnvio = null; // daqui em diante o arquivo sobe: não dá mais para fechar
+      $('modalEnviar').querySelector('[data-fechar]').disabled = true;
       metros = fmt(L / 1000, 2);
       tamanhoMB = blob.size / 1048576;
       if (blob.size > 500 * 1048576) throw new Error('GRANDE:' + Math.round(tamanhoMB));
@@ -1174,6 +1190,11 @@
       $('envAndamento').hidden = true; $('envPronto').hidden = false;
       $('tituloEnviar').textContent = 'Pedido enviado';
     } catch (err) {
+      if (err.message === 'CANCELADO') {
+        $('envAndamento').hidden = true; $('formEnviar').hidden = false;
+        avisar('Envio cancelado.');
+        return;
+      }
       const grande = /^GRANDE:(\d+)/.exec(err.message);
       $('envInfo').textContent = grande ? `Fila grande demais (${grande[1]} MB; o limite é 500 MB). Divida em duas filas.`
         : ERROS_ENVIO[err.message] || (/^ARTE:/.test(err.message) ? motivoDaFalha(err) : 'Não foi possível enviar. Tente de novo.');
@@ -1187,7 +1208,7 @@
       }
       $('formEnviar').hidden = false;
     } finally {
-      enviando = false;
+      enviando = false; gerandoEnvio = null;
       if (tela) tela.release().catch(() => {});
       $('modalEnviar').querySelector('[data-fechar]').disabled = false;
     }
